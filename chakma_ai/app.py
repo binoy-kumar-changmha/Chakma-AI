@@ -7,6 +7,7 @@ Run locally:
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -91,9 +92,12 @@ def api_ollama_status(url: str = "http://localhost:11434") -> dict[str, Any]:
 
 @app.post("/api/chat")
 def api_chat(req: ChatRequest) -> dict[str, Any]:
+    effective_mode = req.mode
+    if os.getenv("CHAKMA_DEFAULT_MODE") == "gguf" and req.mode == "ollama":
+        effective_mode = "gguf"
     return engine.chat(
         message=req.message,
-        mode=req.mode,
+        mode=effective_mode,
         output_script=req.output_script,
         history=req.history,
         ollama_url=req.ollama_url,

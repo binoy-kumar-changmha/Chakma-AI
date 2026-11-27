@@ -1,16 +1,16 @@
 """
-Phase 1 Chakma AI Chatbot Engine powered by Meta Llama + `amlan107` RAG grounding.
+Chakma AI Chatbot Engine with `amlan107` RAG grounding.
 
-Supports 2 real-LLM modes:
-  1. `ollama`  — Connects to local Ollama (e.g. your fine-tuned `chakma-ai` Llama 3.2 3B GGUF)
-                 with automatic `amlan107` RAG grounding to prevent Bangla drift.
-  2. `openai`  — Connects to any OpenAI-compatible API endpoint (Groq Meta Llama 3.3 70B,
-                 LM Studio, OpenRouter, etc.) with automatic `amlan107` RAG grounding.
+Supports 3 LLM backends:
+  1. `ollama` — Local Ollama (`chakma-ai` GGUF)
+  2. `gguf`   — In-process `llama-cpp-python` runner (for free Hugging Face Spaces)
+  3. `openai` — Any OpenAI-compatible Cloud API (Groq, OpenRouter, etc.)
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -56,56 +56,6 @@ def _decode_byte_tokens(text: str) -> str:
 
     return _BYTE_TOKEN_RE.sub(_repl, text)
 
-# Built-in conversational quick replies (pure Chakma) for instant natural chat in offline mode
-QUICK_CHATS = [
-    {
-        "patterns": [
-            "jujju", "juju", "জুঝু", "জুজু", "𑄎𑄪𑄎𑄪", "hello", "hi", "hey", "namaskar", "salam",
-        ],
-        "ccp": "𑄎𑄪𑄎𑄪! 𑄟𑄪𑄃𑄨 𑄌𑄋𑄴𑄟 AI। 𑄖𑄪𑄃𑄨 𑄇𑄬𑄚𑄬 𑄃𑄥𑄧𑄥𑄴?",
-        "en": "Hello! I am Chakma AI. How are you?",
-        "bn": "হ্যালো! আমি চাকমা এআই। তুমি কেমন আছো?",
-    },
-    {
-        "patterns": [
-            "kene asos", "kene achosh", "kene aso", "kene aco", "কেনে আসস", "কেনে আছস",
-            "how are you", "কেমন আছ", "𑄇𑄬𑄚𑄬 𑄃𑄥", "𑄇𑄬𑄚𑄬 𑄃𑄌",
-        ],
-        "ccp": "𑄟𑄪𑄃𑄨 𑄉𑄧𑄟𑄴 𑄃𑄉𑄧𑄁। 𑄖𑄪𑄃𑄨 𑄇𑄬𑄚𑄬 𑄃𑄥𑄧𑄥𑄴?",
-        "en": "I am doing great! How are you?",
-        "bn": "আমি ভালো আছি। তুমি কেমন আছো?",
-    },
-    {
-        "patterns": [
-            "tor nam ki", "tumar nam ki", "what is your name", "তোমার নাম কি", "তোর নাম কি",
-            "who are you", "tui ke",
-        ],
-        "ccp": "𑄟𑄮𑄢𑄴 𑄚𑄟𑄴 𑄌𑄋𑄴𑄟 AI। 𑄟𑄪𑄃𑄨 𑄌𑄋𑄴𑄟 𑄞𑄏 𑄝𑄪𑄏𑄨 𑄃𑅅 𑄇𑄧𑄙 𑄇𑄮𑄭।",
-        "en": "My name is Chakma AI. I understand and speak Chakma!",
-        "bn": "আমার নাম চাকমা এআই। আমি চাকমা ভাষা বুঝি ও কথা বলি।",
-    },
-    {
-        "patterns": [
-            "bhat kheyes", "bhat kheyos", "bhat khaicho", "ভাত খেয়ছ", "ভাত খেয়েছ", "have you eaten",
-        ],
-        "ccp": "𑄃𑄮, 𑄟𑄪𑄃𑄨 𑄞𑄖𑄴 𑄈𑄬𑄡𑄮𑄁। 𑄖𑄪𑄃𑄨 𑄈𑄬𑄡𑄧𑄌𑄴 𑄚?",
-        "en": "Yes, I have eaten. Have you eaten?",
-        "bn": "হ্যাঁ, আমি ভাত খেয়েছি। তুমি খেয়েছ কি?",
-    },
-    {
-        "patterns": ["thank you", "thanks", "dhonnobad", "ধন্যবাদ", "jom"],
-        "ccp": "𑄖𑄮𑄢𑄬 𑄉𑄧𑄟𑄴 𑄣𑄉𑄨𑄣𑄴! 𑄃𑄢𑄴 𑄇𑄨 𑄎𑄚𑄨𑄝𑄬?",
-        "en": "You're welcome! What else would you like to know?",
-        "bn": "স্বাগতম! আর কী জানতে চাও?",
-    },
-    {
-        "patterns": ["bye", "goodbye", "বিদায়", "আবার দেখা হবে", "abar deha hobo"],
-        "ccp": "𑄃𑄝𑄢𑄴 𑄘𑄬𑄦 𑄦𑄧𑄝𑄮! 𑄉𑄧𑄟𑄴 𑄗𑄇𑄨𑄌𑄴।",
-        "en": "See you again! Take care.",
-        "bn": "আবার দেখা হবে! ভালো থেকো।",
-    },
-]
-
 
 class ChakmaEngine:
     def __init__(self) -> None:
@@ -113,6 +63,7 @@ class ChakmaEngine:
         self.feedback: list[dict[str, Any]] = []
         self.vectorizer: TfidfVectorizer | None = None
         self.matrix = None
+        self._gguf_llm: Any = None
         self.reload()
 
     def reload(self) -> None:
@@ -156,7 +107,6 @@ class ChakmaEngine:
         exact_hits: list[dict[str, Any]] = []
         seen_idx: set[int] = set()
 
-        # 1. Exact normalized match across any of the 5 text columns (instant 100% hit)
         if norm_q:
             for idx, r in enumerate(self.rows):
                 for col in ("en", "bn", "ccp", "ccp_bn", "ccp_roman"):
@@ -170,7 +120,6 @@ class ChakmaEngine:
                 if len(exact_hits) >= top_k:
                     break
 
-        # 2. Fast char n-gram TF-IDF similarity on raw query (preferring rows with both meaning + sentence length)
         q_vec = self.vectorizer.transform([query])
         scores = cosine_similarity(q_vec, self.matrix).ravel()
         query_words = len(norm_q.split())
@@ -187,7 +136,6 @@ class ChakmaEngine:
             if sc <= 0.01:
                 continue
             row = self.rows[i]
-            # Slightly prefer rows that have full English meaning & match multi-word queries
             if not row.get("en"):
                 sc *= 0.85
             if query_words >= 2 and len(row.get("ccp", "").split()) == 1:
@@ -220,7 +168,6 @@ class ChakmaEngine:
         ]
         if exact:
             return {"total": len(exact), "rows": exact[offset : offset + limit]}
-        # Fallback to semantic/fuzzy char n-gram retrieval
         hits = self.retrieve(query, top_k=min(limit, 30))
         return {"total": len(hits), "rows": hits}
 
@@ -247,40 +194,6 @@ class ChakmaEngine:
         self.feedback.append(entry)
         return entry
 
-    def _match_user_feedback(self, message: str) -> dict[str, Any] | None:
-        norm = re.sub(r"\s+", " ", message.strip().lower())
-        for item in reversed(self.feedback):
-            if re.sub(r"\s+", " ", item.get("user_message", "").strip().lower()) == norm:
-                return item
-        return None
-
-    def _match_quick_chat(self, message: str) -> dict[str, str] | None:
-        low = message.strip().lower()
-        for q in QUICK_CHATS:
-            for pat in q["patterns"]:
-                if re.search(rf"(^|\W){re.escape(pat.lower())}($|\W)", low) or low == pat.lower():
-                    return q
-        return None
-
-    def _format_output(self, ccp: str, output_script: str, meaning_en: str = "", meaning_bn: str = "") -> dict[str, str]:
-        scripts = to_all_scripts(ccp)
-        if output_script == "chakma":
-            primary = scripts["chakma"]
-        elif output_script == "bangla":
-            primary = scripts["bangla"]
-        elif output_script == "roman":
-            primary = scripts["roman"]
-        else:
-            primary = scripts["chakma"]
-        return {
-            "primary": primary,
-            "chakma": scripts["chakma"],
-            "bangla": scripts["bangla"],
-            "roman": scripts["roman"],
-            "en": meaning_en,
-            "bn": meaning_bn,
-        }
-
     def _sanitize_reply(self, raw_text: str, output_script: str = "auto") -> str:
         if not raw_text:
             return ""
@@ -289,11 +202,9 @@ class ChakmaEngine:
         text = text.replace("\ufffd", "")
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
-        # Strip leading role echoes such as "model\n..." or "assistant: ..."
         text = re.sub(r"^(?:(?:model|assistant|chakma\s*ai)\s*:\s*)+", "", text, flags=re.IGNORECASE)
         text = re.sub(r"^(?:(?:model|assistant)\s*\n+)+", "", text, flags=re.IGNORECASE).strip()
 
-        # Handle SFT multi-script label blocks ("Chakma: ...\nBangla script: ...\nRomanized: ...")
         lines = text.splitlines()
         labeled: dict[str, str] = {}
         non_empty_lines = [ln for ln in lines if ln.strip()]
@@ -322,7 +233,6 @@ class ChakmaEngine:
             if m:
                 text = m.group(2).strip()
 
-        # Strip trailing standalone parenthetical script-echo lines (e.g. "\n(ত নাম আন খি?)" or "\n(Bangla | Roman)")
         lines = text.splitlines()
         while len(lines) >= 2:
             last = lines[-1].strip()
@@ -355,6 +265,36 @@ class ChakmaEngine:
                 )
         return "\n".join(lines)
 
+    def _get_gguf_llm(self) -> Any:
+        if self._gguf_llm is not None:
+            return self._gguf_llm
+
+        from llama_cpp import Llama
+
+        gguf_path = (os.getenv("CHAKMA_GGUF_PATH") or "").strip()
+        if not gguf_path or not Path(gguf_path).is_file():
+            local_default = ROOT / "models" / "chakma-ai-Q4_K_M.gguf"
+            if local_default.is_file():
+                gguf_path = str(local_default)
+            else:
+                repo_id = (os.getenv("HF_GGUF_REPO") or "").strip()
+                filename = (os.getenv("HF_GGUF_FILE") or "chakma-ai-Q4_K_M.gguf").strip()
+                if not repo_id:
+                    raise RuntimeError(
+                        "Set HF_GGUF_REPO (e.g. yourname/chakma-ai-gguf) or CHAKMA_GGUF_PATH to run GGUF mode."
+                    )
+                from huggingface_hub import hf_hub_download
+
+                gguf_path = hf_hub_download(repo_id=repo_id, filename=filename)
+
+        self._gguf_llm = Llama(
+            model_path=gguf_path,
+            n_ctx=2048,
+            n_threads=os.cpu_count() or 2,
+            verbose=False,
+        )
+        return self._gguf_llm
+
     def chat(
         self,
         message: str,
@@ -370,18 +310,6 @@ class ChakmaEngine:
         detected = detect_script(message)
         hits = self.retrieve(message, top_k=6)
 
-        if mode == "offline":
-            return {
-                "mode": "disabled",
-                "detected_script": detected,
-                "error": (
-                    "Offline search-box mode has been removed. Use Local Ollama (`chakma-ai`) "
-                    "or Cloud API (e.g. Groq Meta Llama 3.3 70B) for real AI chat."
-                ),
-                "references": hits[:4],
-            }
-
-        # Build RAG-augmented messages for LLM modes (Ollama / OpenAI-compatible)
         rag_context = self._build_rag_context(hits)
         script_instruction = {
             "auto": "Reply naturally and concisely in pure Chakma without script labels or parenthetical transliterations.",
@@ -400,7 +328,7 @@ class ChakmaEngine:
                 messages.append({"role": turn["role"], "content": turn["content"]})
         messages.append({"role": "user", "content": message})
 
-        # 2. Local Ollama Mode
+        # 1. Local Ollama Mode
         if mode == "ollama":
             try:
                 resp = requests.post(
@@ -430,6 +358,32 @@ class ChakmaEngine:
                         f"Could not reach Ollama at {ollama_url} with model '{ollama_model}'. "
                         f"Make sure Ollama is running (`ollama serve`) and the model exists. Details: {exc}"
                     ),
+                    "references": hits[:4],
+                }
+
+        # 2. In-process GGUF Mode (Hugging Face Spaces / Docker)
+        if mode == "gguf":
+            try:
+                llm = self._get_gguf_llm()
+                out = llm.create_chat_completion(
+                    messages=messages,
+                    max_tokens=256,
+                    temperature=0.3,
+                    stop=OLLAMA_STOP_TOKENS,
+                )
+                raw_text = out["choices"][0]["message"]["content"]
+                clean_text = self._sanitize_reply(raw_text, output_script)
+                return {
+                    "mode": "gguf (chakma-ai)",
+                    "detected_script": detected,
+                    "reply": {"primary": clean_text},
+                    "references": hits[:4],
+                }
+            except Exception as exc:
+                return {
+                    "mode": "gguf (error)",
+                    "detected_script": detected,
+                    "error": f"GGUF inference failed: {exc}",
                     "references": hits[:4],
                 }
 
