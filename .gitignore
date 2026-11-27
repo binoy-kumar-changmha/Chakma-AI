@@ -1,0 +1,21 @@
+# Large model weights & datasets (host weights on Hugging Face, not GitHub)
+models/
+*.gguf
+*.bin
+*.safetensors
+data/
+
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Frontend dependencies & build output
+frontend/node_modules/
+frontend/dist/
+
+# OS & secrets
+.DS_Store
+.env
+.env.local

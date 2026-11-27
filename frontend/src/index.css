@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: #212121;
+  color: #ececec;
+  font-family: 'Inter', 'Noto Sans Bengali', 'Noto Sans Chakma', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-chakma {
+  font-family: 'Noto Sans Chakma', 'Inter', sans-serif;
+}
+
+.font-bangla {
+  font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+}
+
+/* Subtle ChatGPT-style scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
