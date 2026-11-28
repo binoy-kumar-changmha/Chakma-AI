@@ -26,13 +26,22 @@ export interface ChatMessage {
   status: "streaming" | "done" | "error" | "stopped";
   error?: string;
   meta?: MessageMeta;
+  created_at?: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
 }
 
 export interface Conversation {
   id: string;
   title: string;
-  createdAt: number;
-  updatedAt: number;
+  created_at: string;
+  updated_at: string;
   messages: ChatMessage[];
 }
 

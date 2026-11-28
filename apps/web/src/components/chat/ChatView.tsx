@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { PanelLeft, SquarePen } from "lucide-react";
 import { Composer } from "@/components/chat/Composer";
 import { EmptyState } from "@/components/chat/EmptyState";
@@ -11,9 +12,8 @@ import { DatasetExplorerDialog } from "@/components/tools/DatasetExplorerDialog"
 import { ScriptConverterDialog } from "@/components/tools/ScriptConverterDialog";
 import { SettingsDialog } from "@/components/tools/SettingsDialog";
 import { useChatStream } from "@/hooks/use-chat-stream";
-import { getConfig } from "@/lib/api";
+import { getConfig, getConversation } from "@/lib/api";
 import type { AppConfig } from "@/lib/types";
-import { useChatStore } from "@/stores/chat-store";
 
 type ToolKind = "convert" | "dataset" | "settings" | null;
 
@@ -27,9 +27,14 @@ export function ChatView({
   const [activeTool, setActiveTool] = useState<ToolKind>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
 
-  const conversations = useChatStore((s) => s.conversations);
-  const hasHydrated = useChatStore((s) => s.hasHydrated);
-  const conversation = conversationId ? conversations[conversationId] : undefined;
+  const conversationQuery = useQuery({
+    queryKey: ["conversation", conversationId],
+    queryFn: () => getConversation(conversationId!),
+    enabled: Boolean(conversationId),
+    retry: false,
+  });
+
+  const conversation = conversationQuery.data;
   const messages = conversation?.messages ?? [];
 
   const { isStreaming, send, stop, regenerate } = useChatStream(conversationId);
@@ -61,7 +66,11 @@ export function ChatView({
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "o") {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === "o"
+      ) {
         e.preventDefault();
         handleNewChat();
       }
@@ -70,7 +79,10 @@ export function ChatView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleNewChat]);
 
-  const notFound = Boolean(conversationId && hasHydrated && !conversation);
+  const notFound = Boolean(conversationId && conversationQuery.isError);
+  const isLoadingConv = Boolean(
+    conversationId && conversationQuery.isLoading && !conversation
+  );
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
@@ -121,6 +133,10 @@ export function ChatView({
             >
               Start a new chat
             </button>
+          </div>
+        ) : isLoadingConv ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+            Loading conversation...
           </div>
         ) : messages.length === 0 ? (
           <EmptyState onSelectPrompt={(prompt) => void send(prompt)} />

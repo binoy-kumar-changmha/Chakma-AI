@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Database,
@@ -21,8 +22,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import type { Conversation } from "@/lib/types";
-import { useChatStore } from "@/stores/chat-store";
+import {
+  deleteConversation,
+  listConversations,
+  renameConversation,
+} from "@/lib/api";
+import type { ConversationSummary } from "@/lib/types";
 
 interface SidebarProps {
   isOpen: boolean;
@@ -32,18 +37,22 @@ interface SidebarProps {
   onOpenTool: (tool: "convert" | "dataset" | "settings") => void;
 }
 
-function groupConversations(items: Conversation[], startOfToday: number | null) {
+function groupConversations(
+  items: ConversationSummary[],
+  startOfToday: number | null
+) {
   if (startOfToday === null || items.length === 0) return [];
   const sevenDaysAgo = startOfToday - 7 * 24 * 60 * 60 * 1000;
 
-  const today: Conversation[] = [];
-  const week: Conversation[] = [];
-  const older: Conversation[] = [];
+  const today: ConversationSummary[] = [];
+  const week: ConversationSummary[] = [];
+  const older: ConversationSummary[] = [];
 
   for (const conv of items) {
-    if (conv.updatedAt >= startOfToday) {
+    const updatedMs = Date.parse(conv.updated_at);
+    if (updatedMs >= startOfToday) {
       today.push(conv);
-    } else if (conv.updatedAt >= sevenDaysAgo) {
+    } else if (updatedMs >= sevenDaysAgo) {
       week.push(conv);
     } else {
       older.push(conv);
@@ -65,9 +74,12 @@ export function Sidebar({
   onOpenTool,
 }: SidebarProps) {
   const router = useRouter();
-  const conversations = useChatStore((s) => s.conversations);
-  const renameConversation = useChatStore((s) => s.renameConversation);
-  const deleteConversation = useChatStore((s) => s.deleteConversation);
+  const queryClient = useQueryClient();
+
+  const { data: conversations = [] } = useQuery({
+    queryKey: ["conversations"],
+    queryFn: listConversations,
+  });
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -83,10 +95,7 @@ export function Sidebar({
     queueMicrotask(() => setStartOfToday(boundary));
   }, []);
 
-  const sorted = Object.values(conversations).sort(
-    (a, b) => b.updatedAt - a.updatedAt
-  );
-  const groups = groupConversations(sorted, startOfToday);
+  const groups = groupConversations(conversations, startOfToday);
 
   function closeOnMobile() {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -94,22 +103,36 @@ export function Sidebar({
     }
   }
 
-  function startRename(conv: Conversation) {
+  function startRename(conv: ConversationSummary) {
     setEditingId(conv.id);
     setEditingTitle(conv.title);
   }
 
-  function commitRename(id: string) {
-    if (editingTitle.trim()) {
-      renameConversation(id, editingTitle.trim());
-    }
+  async function commitRename(id: string) {
+    const trimmed = editingTitle.trim();
     setEditingId(null);
+    if (!trimmed) return;
+    try {
+      await renameConversation(id, trimmed);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["conversations"] }),
+        queryClient.invalidateQueries({ queryKey: ["conversation", id] }),
+      ]);
+    } catch {
+      // ignore rename errors
+    }
   }
 
-  function handleDelete(id: string) {
-    deleteConversation(id);
-    if (activeConversationId === id) {
-      router.replace("/");
+  async function handleDelete(id: string) {
+    try {
+      await deleteConversation(id);
+      queryClient.removeQueries({ queryKey: ["conversation", id] });
+      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      if (activeConversationId === id) {
+        router.replace("/");
+      }
+    } catch {
+      // ignore delete errors
     }
   }
 
@@ -188,14 +211,15 @@ export function Sidebar({
                               autoFocus
                               onChange={(e) => setEditingTitle(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter") commitRename(conv.id);
+                                if (e.key === "Enter")
+                                  void commitRename(conv.id);
                                 if (e.key === "Escape") setEditingId(null);
                               }}
                               className="h-7 border-white/15 bg-[#1f1e1d] px-2 text-xs"
                             />
                             <button
                               type="button"
-                              onClick={() => commitRename(conv.id)}
+                              onClick={() => void commitRename(conv.id)}
                               aria-label="Save title"
                               className="rounded p-1 text-emerald-400 hover:bg-white/10"
                             >
@@ -238,7 +262,7 @@ export function Sidebar({
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 variant="destructive"
-                                onClick={() => handleDelete(conv.id)}
+                                onClick={() => void handleDelete(conv.id)}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>Delete</span>

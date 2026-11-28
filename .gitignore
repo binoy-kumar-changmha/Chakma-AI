@@ -13,10 +13,12 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 
-# JS / Monorepo / Next.js
+# JS / Monorepo / Next.js / Playwright
 node_modules/
 .turbo/
 apps/web/.next/
+playwright-report/
+test-results/
 
 # OS & secrets
 .DS_Store

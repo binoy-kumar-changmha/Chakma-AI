@@ -38,11 +38,24 @@ class Settings(BaseSettings):
     hf_gguf_repo: str = ""
     hf_gguf_file: str = "chakma-ai-Q4_K_M.gguf"
 
+    database_url: str = ""
+
     data_dir: Path = Field(default_factory=lambda: find_repo_root() / "data")
     models_dir: Path = Field(default_factory=lambda: find_repo_root() / "models")
 
     admin_token: str = ""
     cors_origins: list[str] = ["http://localhost:3000"]
+
+    def resolved_database_url(self) -> str:
+        raw = self.database_url.strip()
+        if raw:
+            if raw.startswith("postgres://"):
+                return "postgresql+asyncpg://" + raw[len("postgres://") :]
+            if raw.startswith("postgresql://"):
+                return "postgresql+asyncpg://" + raw[len("postgresql://") :]
+            return raw
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        return f"sqlite+aiosqlite:///{(self.data_dir / 'chakma_ai.db').as_posix()}"
 
 
 @lru_cache

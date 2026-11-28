@@ -17,16 +17,24 @@ dependencies = [
     "huggingface_hub>=0.25.0",
     "requests>=2.32.0",
     "pyarrow>=17.0.0",
+    "sqlalchemy[asyncio]>=2.0.35",
+    "aiosqlite>=0.20.0",
+    "alembic>=1.13.0",
 ]
 
 [project.optional-dependencies]
 gguf = [
     "llama-cpp-python>=0.3.0",
 ]
+postgres = [
+    "asyncpg>=0.29.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
     "ruff>=0.6.0",
+    "mypy>=1.11.0",
+    "types-requests>=2.32.0",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -41,3 +49,9 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true

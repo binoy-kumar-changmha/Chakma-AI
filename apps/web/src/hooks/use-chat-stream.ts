@@ -1,33 +1,80 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createConversation,
+  getConversation,
+  truncateConversation,
+} from "@/lib/api";
 import { parseSSE } from "@/lib/sse";
-import type { ChatMessage, MessageMeta } from "@/lib/types";
-import { useChatStore } from "@/stores/chat-store";
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationSummary,
+  MessageMeta,
+} from "@/lib/types";
 import { useSettingsStore } from "@/stores/settings-store";
 
 const activeControllers = new Map<string, AbortController>();
 
+function makeTitle(text: string): string {
+  const clean = text.trim().replace(/\s+/g, " ");
+  if (!clean) return "New chat";
+  return clean.length > 40 ? `${clean.slice(0, 40)}…` : clean;
+}
+
 export function useChatStream(conversationId: string | null) {
   const router = useRouter();
-  const conversations = useChatStore((s) => s.conversations);
-  const createConversation = useChatStore((s) => s.createConversation);
-  const appendMessage = useChatStore((s) => s.appendMessage);
-  const updateMessage = useChatStore((s) => s.updateMessage);
-  const truncateFromMessage = useChatStore((s) => s.truncateFromMessage);
+  const queryClient = useQueryClient();
 
   const provider = useSettingsStore((s) => s.provider);
   const outputScript = useSettingsStore((s) => s.outputScript);
 
-  const currentConv = conversationId ? conversations[conversationId] : undefined;
+  const { data: conversation } = useQuery({
+    queryKey: ["conversation", conversationId],
+    queryFn: () => getConversation(conversationId!),
+    enabled: Boolean(conversationId),
+    retry: false,
+  });
+
   const isStreaming = Boolean(
-    currentConv?.messages.some((m) => m.status === "streaming")
+    conversation?.messages.some((m) => m.status === "streaming")
   );
+
+  function updateConversationCache(
+    convId: string,
+    updater: (prev: Conversation) => Conversation
+  ) {
+    queryClient.setQueryData<Conversation>(["conversation", convId], (prev) => {
+      if (!prev) return prev;
+      return updater(prev);
+    });
+  }
+
+  function updateMessageInCache(
+    convId: string,
+    msgId: string,
+    updater: Partial<ChatMessage> | ((prev: ChatMessage) => ChatMessage)
+  ) {
+    updateConversationCache(convId, (prev) => ({
+      ...prev,
+      updated_at: new Date().toISOString(),
+      messages: prev.messages.map((m) =>
+        m.id === msgId
+          ? typeof updater === "function"
+            ? updater(m)
+            : { ...m, ...updater }
+          : m
+      ),
+    }));
+  }
 
   async function runStream(
     convId: string,
     userText: string,
-    historyMessages: ChatMessage[]
+    historyMessages: ChatMessage[],
+    options?: { skipSaveUser?: boolean }
   ) {
     const existingController = activeControllers.get(convId);
     if (existingController) existingController.abort();
@@ -36,12 +83,19 @@ export function useChatStream(conversationId: string | null) {
     activeControllers.set(convId, controller);
 
     const assistantId = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    appendMessage(convId, {
-      id: assistantId,
-      role: "assistant",
-      content: "",
-      status: "streaming",
-    });
+    updateConversationCache(convId, (prev) => ({
+      ...prev,
+      updated_at: new Date().toISOString(),
+      messages: [
+        ...prev.messages,
+        {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+          status: "streaming",
+        },
+      ],
+    }));
 
     const historySlice = historyMessages
       .filter((m) => m.status === "done" && m.content.trim().length > 0)
@@ -54,6 +108,8 @@ export function useChatStream(conversationId: string | null) {
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
+          conversation_id: convId,
+          skip_save_user: Boolean(options?.skipSaveUser),
           message: userText,
           history: historySlice,
           provider,
@@ -73,10 +129,10 @@ export function useChatStream(conversationId: string | null) {
         if (ev.event === "meta") {
           const parsed = JSON.parse(ev.data) as MessageMeta;
           meta = parsed;
-          updateMessage(convId, assistantId, { meta: parsed });
+          updateMessageInCache(convId, assistantId, { meta: parsed });
         } else if (ev.event === "delta") {
           const parsed = JSON.parse(ev.data) as { text: string };
-          updateMessage(convId, assistantId, (prev) => ({
+          updateMessageInCache(convId, assistantId, (prev) => ({
             ...prev,
             content: prev.content + (parsed.text || ""),
           }));
@@ -84,9 +140,11 @@ export function useChatStream(conversationId: string | null) {
           const parsed = JSON.parse(ev.data) as {
             text: string;
             latency_ms?: number;
+            message_id?: string;
           };
-          updateMessage(convId, assistantId, (prev) => ({
+          updateMessageInCache(convId, assistantId, (prev) => ({
             ...prev,
+            id: parsed.message_id || prev.id,
             content: parsed.text || prev.content,
             status: "done",
             meta: prev.meta
@@ -97,26 +155,25 @@ export function useChatStream(conversationId: string | null) {
           }));
         } else if (ev.event === "error") {
           const parsed = JSON.parse(ev.data) as { message?: string };
-          updateMessage(convId, assistantId, {
+          updateMessageInCache(convId, assistantId, {
             status: "error",
             error: parsed.message || "Streaming error.",
           });
         }
       }
 
-      // Ensure message does not stay stuck in streaming if stream ended quietly
-      updateMessage(convId, assistantId, (prev) =>
+      updateMessageInCache(convId, assistantId, (prev) =>
         prev.status === "streaming" ? { ...prev, status: "done" } : prev
       );
     } catch (err) {
       if ((err as Error)?.name === "AbortError") {
-        updateMessage(convId, assistantId, (prev) => ({
+        updateMessageInCache(convId, assistantId, (prev) => ({
           ...prev,
-          status: prev.content.trim() ? "stopped" : "stopped",
+          status: "stopped",
         }));
         return;
       }
-      updateMessage(convId, assistantId, {
+      updateMessageInCache(convId, assistantId, {
         status: "error",
         error:
           (err as Error)?.message || "Request failed. Please try again.",
@@ -125,6 +182,8 @@ export function useChatStream(conversationId: string | null) {
       if (activeControllers.get(convId) === controller) {
         activeControllers.delete(convId);
       }
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      void queryClient.invalidateQueries({ queryKey: ["conversation", convId] });
     }
   }
 
@@ -133,13 +192,34 @@ export function useChatStream(conversationId: string | null) {
     if (!text || isStreaming) return;
 
     let convId = conversationId;
-    const isNew = !convId || !conversations[convId];
-    if (isNew) {
-      convId = createConversation(text);
+    let isNew = false;
+
+    if (!convId) {
+      isNew = true;
+      const created = await createConversation(makeTitle(text));
+      convId = created.id;
+      queryClient.setQueryData<Conversation>(
+        ["conversation", convId],
+        created
+      );
+      queryClient.setQueryData<ConversationSummary[]>(
+        ["conversations"],
+        (prev) => {
+          const summary: ConversationSummary = {
+            id: created.id,
+            title: created.title,
+            created_at: created.created_at,
+            updated_at: created.updated_at,
+            message_count: 0,
+          };
+          return prev ? [summary, ...prev] : [summary];
+        }
+      );
     }
 
     const priorMessages =
-      useChatStore.getState().conversations[convId!]?.messages ?? [];
+      queryClient.getQueryData<Conversation>(["conversation", convId])
+        ?.messages ?? [];
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -147,13 +227,18 @@ export function useChatStream(conversationId: string | null) {
       content: text,
       status: "done",
     };
-    appendMessage(convId!, userMsg);
+
+    updateConversationCache(convId, (prev) => ({
+      ...prev,
+      updated_at: new Date().toISOString(),
+      messages: [...prev.messages, userMsg],
+    }));
 
     if (isNew) {
       router.replace(`/chat/${convId}`);
     }
 
-    await runStream(convId!, text, priorMessages);
+    await runStream(convId, text, priorMessages);
   }
 
   function stop() {
@@ -166,10 +251,12 @@ export function useChatStream(conversationId: string | null) {
 
   async function regenerate() {
     if (!conversationId || isStreaming) return;
-    const conv = useChatStore.getState().conversations[conversationId];
+    const conv = queryClient.getQueryData<Conversation>([
+      "conversation",
+      conversationId,
+    ]);
     if (!conv || conv.messages.length === 0) return;
 
-    // Find the last user message
     let lastUserIdx = -1;
     for (let i = conv.messages.length - 1; i >= 0; i--) {
       if (conv.messages[i].role === "user") {
@@ -182,10 +269,19 @@ export function useChatStream(conversationId: string | null) {
     const lastUser = conv.messages[lastUserIdx];
     const nextMsgAfterUser = conv.messages[lastUserIdx + 1];
     if (nextMsgAfterUser) {
-      truncateFromMessage(conversationId, nextMsgAfterUser.id);
+      await truncateConversation(conversationId, nextMsgAfterUser.id).catch(
+        () => {}
+      );
+      updateConversationCache(conversationId, (prev) => ({
+        ...prev,
+        messages: prev.messages.slice(0, lastUserIdx + 1),
+      }));
     }
+
     const historyBeforeUser = conv.messages.slice(0, lastUserIdx);
-    await runStream(conversationId, lastUser.content, historyBeforeUser);
+    await runStream(conversationId, lastUser.content, historyBeforeUser, {
+      skipSaveUser: true,
+    });
   }
 
   return {

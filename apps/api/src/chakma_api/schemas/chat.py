@@ -15,6 +15,8 @@ class ChatRequest(BaseModel):
     history: list[HistoryTurn] = Field(default_factory=list)
     provider: Literal["ollama", "gguf", "openai"] | None = None
     output_script: Literal["auto", "chakma", "bangla", "roman"] = "auto"
+    conversation_id: str | None = None
+    skip_save_user: bool = False
 
 
 class ChatReply(BaseModel):

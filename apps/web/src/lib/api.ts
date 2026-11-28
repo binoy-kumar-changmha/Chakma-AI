@@ -1,5 +1,7 @@
 import type {
   AppConfig,
+  Conversation,
+  ConversationSummary,
   DatasetRow,
   StatsResult,
   TransliterateResult,
@@ -55,4 +57,57 @@ export function sendFeedback(payload: {
 
 export function getStats(): Promise<StatsResult> {
   return fetchJson<StatsResult>("/api/stats");
+}
+
+export function listConversations(): Promise<ConversationSummary[]> {
+  return fetchJson<ConversationSummary[]>("/api/conversations");
+}
+
+export function createConversation(title: string): Promise<Conversation> {
+  return fetchJson<Conversation>("/api/conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function getConversation(id: string): Promise<Conversation> {
+  return fetchJson<Conversation>(`/api/conversations/${encodeURIComponent(id)}`);
+}
+
+export function renameConversation(
+  id: string,
+  title: string
+): Promise<ConversationSummary> {
+  return fetchJson<ConversationSummary>(
+    `/api/conversations/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }
+  );
+}
+
+export function deleteConversation(id: string): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>(
+    `/api/conversations/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
+export function truncateConversation(
+  id: string,
+  fromMessageId: string
+): Promise<{ ok: boolean; deleted: number }> {
+  return fetchJson<{ ok: boolean; deleted: number }>(
+    `/api/conversations/${encodeURIComponent(id)}/truncate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from_message_id: fromMessageId }),
+    }
+  );
 }

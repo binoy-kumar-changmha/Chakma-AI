@@ -16,10 +16,11 @@ flowchart LR
   P --> O["Ollama (local)"]
   P --> G["llama-cpp GGUF"]
   P --> X["OpenAI-compatible API"]
+  A --> D[("SQLite → Postgres<br/>conversations, messages, feedback")]
 ```
 
-- **Frontend (`apps/web`)**: Next.js (App Router) + React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` (SSE token streaming, browser-persisted conversation history, Script Converter, Dataset Explorer, and Settings).
-- **Backend (`apps/api`)**: Async Python FastAPI (`chakma_api`) with layered routers, services, and pluggable LLM providers (`ollama`, `gguf`, `openai`), TF-IDF RAG over `amlan107`, and incremental SSE sanitization.
+- **Frontend (`apps/web`)**: Next.js (App Router) + React 19 + TypeScript + Tailwind CSS v4 + `shadcn/ui` + TanStack Query (SSE token streaming, server-persisted conversation history, Script Converter, Dataset Explorer, and Settings).
+- **Backend (`apps/api`)**: Async Python FastAPI (`chakma_api`) with SQLAlchemy Async + Alembic migrations (SQLite locally, PostgreSQL in production), layered routers/services/providers (`ollama`, `gguf`, `openai`), TF-IDF RAG over `amlan107`, and incremental SSE sanitization.
 - **ML & Training (`ml/`)**: Free Google Colab T4 QLoRA fine-tuning notebook and dataset download/preparation scripts.
 
 ---
@@ -44,14 +45,15 @@ cd models && ollama create chakma-ai -f Modelfile && cd ..
 cp apps/api/.env.example apps/api/.env
 ```
 
-### 3. Install & run
+### 3. Install, migrate & run
 
 ```bash
 pnpm setup
+pnpm --filter api run migrate
 pnpm dev
 ```
 
-Open **http://localhost:3000** (Next.js frontend) — API runs at `http://localhost:8000` and is proxied through `/api/*`.
+Open **http://localhost:3000** (Next.js frontend) — API runs at `http://localhost:8000` and is proxied through `/api/*`. Conversations and feedback persist in `data/chakma_ai.db` by default.
 
 ---
 
@@ -68,27 +70,49 @@ Open **http://localhost:3000** (Next.js frontend) — API runs at `http://localh
 | `GGUF_PATH` | `""` | Optional explicit path to a `.gguf` model file |
 | `HF_GGUF_REPO` | `""` | Hugging Face repo ID for GGUF download |
 | `HF_GGUF_FILE` | `chakma-ai-Q4_K_M.gguf` | GGUF filename |
+| `DATABASE_URL` | `""` | Database URL; defaults to `sqlite+aiosqlite:///.../data/chakma_ai.db`. Set `postgresql+asyncpg://...` for Postgres |
 | `ADMIN_TOKEN` | `""` | Token required in `x-admin-token` for `/api/admin/rebuild-training` |
 | `CORS_ORIGINS` | `["http://localhost:3000"]` | Allowed CORS origins |
 | `API_URL` | `http://127.0.0.1:8000` | Backend URL used by the Next.js `/api/*` proxy (`apps/web`) |
 
 ---
 
-## Testing & Linting
+## Testing, Linting & Typechecking
 
 ```bash
-# Backend tests & lint
+# Workspace-wide checks
+pnpm lint
+pnpm typecheck
+pnpm test
+
+# Individual checks
 pnpm --filter api test
 pnpm --filter api lint
-
-# Frontend lint & production build
-pnpm --filter web lint
+pnpm --filter api typecheck
+pnpm --filter web test
+pnpm --filter web typecheck
 pnpm --filter web build
 
-# Run across workspace
-pnpm lint
-pnpm test
+# End-to-end Playwright suite (against running pnpm dev)
+pnpm --filter web test:e2e
 ```
+
+GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs backend (`ruff`, `mypy`, `alembic upgrade head`, `pytest`) and frontend (`eslint`, `tsc`, `vitest`, `next build`) checks on every push and PR.
+
+---
+
+## Docker Compose & Deployment
+
+Run the full containerized stack locally with [docker-compose.yml](docker-compose.yml):
+
+```bash
+docker compose up --build
+# Optional profiles: --profile postgres --profile ollama
+```
+
+For **$0 cloud hosting**:
+- **Frontend (`apps/web`)**: Deploy to **Vercel** (set Root Directory to `apps/web` and `API_URL` env var to your API URL).
+- **Backend (`apps/api`)**: Deploy [apps/api/Dockerfile](apps/api/Dockerfile) to a **Hugging Face Docker Space** (set `HF_GGUF_REPO` and optionally `DATABASE_URL`).
 
 ---
 
@@ -96,19 +120,23 @@ pnpm test
 
 ```text
 chakma-ai/
+├── .github/workflows/ci.yml  # GitHub Actions CI
 ├── apps/
-│   ├── api/                  # FastAPI backend (uv + pytest + ruff)
-│   │   ├── src/chakma_api/   # main, core, routers, services, providers, schemas
+│   ├── api/                  # FastAPI backend (uv + SQLAlchemy + Alembic + pytest + ruff + mypy)
+│   │   ├── alembic/          # DB migrations
+│   │   ├── src/chakma_api/   # main, core, db, routers, services, providers, schemas
 │   │   ├── tests/            # pytest suite
 │   │   ├── Dockerfile        # API-only container (GGUF mode)
 │   │   └── pyproject.toml
-│   └── web/                  # Next.js + TypeScript + shadcn/ui frontend
+│   └── web/                  # Next.js + TypeScript + shadcn/ui + TanStack Query
+│       ├── e2e/              # Playwright E2E smoke tests
 │       └── src/              # app/, components/, hooks/, lib/, stores/
 ├── ml/
 │   ├── notebooks/            # train_chakma_colab.ipynb
 │   └── scripts/              # download_amlan.py, prepare_training_data.py
-├── data/                     # git-ignored dataset & RAG corpus
+├── data/                     # git-ignored dataset, RAG corpus & SQLite DB
 ├── models/                   # git-ignored GGUF weights & Modelfile
+├── docker-compose.yml
 ├── package.json              # pnpm + Turborepo workspace scripts
 ├── pnpm-workspace.yaml
 └── turbo.json

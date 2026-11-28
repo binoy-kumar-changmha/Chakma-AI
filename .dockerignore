@@ -1,0 +1,13 @@
+.git
+node_modules
+.turbo
+.venv
+apps/api/.venv
+apps/web/.next
+data
+models
+playwright-report
+test-results
+.env
+apps/api/.env
+apps/web/.env*

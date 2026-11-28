@@ -1,0 +1,57 @@
+services:
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    ports:
+      - "8000:7860"
+    environment:
+      LLM_PROVIDER: ${LLM_PROVIDER:-gguf}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-chakma-ai}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      HF_GGUF_REPO: ${HF_GGUF_REPO:-}
+      HF_GGUF_FILE: ${HF_GGUF_FILE:-chakma-ai-Q4_K_M.gguf}
+      DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////app/data/chakma_ai.db}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      CORS_ORIGINS: '["http://localhost:3000"]'
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      API_URL: http://api:7860
+    depends_on:
+      - api
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: chakma
+      POSTGRES_PASSWORD: chakma_dev_password
+      POSTGRES_DB: chakma_ai
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  pgdata:
+  ollama_data:
