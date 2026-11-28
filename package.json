@@ -1,0 +1,15 @@
+{
+  "name": "chakma-ai",
+  "private": true,
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "setup": "pnpm install && pnpm --filter api run setup",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "test": "turbo run test"
+  },
+  "devDependencies": {
+    "turbo": "latest"
+  }
+}

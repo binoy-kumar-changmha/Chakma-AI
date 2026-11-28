@@ -1,0 +1,10 @@
+{
+  "name": "api",
+  "private": true,
+  "scripts": {
+    "setup": "uv venv --python 3.13 --allow-existing && uv pip install -e '.[dev]'",
+    "dev": ".venv/bin/uvicorn chakma_api.main:app --app-dir src --reload --reload-dir src --port 8000",
+    "test": ".venv/bin/pytest -q",
+    "lint": ".venv/bin/ruff check src tests"
+  }
+}

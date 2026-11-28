@@ -7,15 +7,19 @@ data/
 
 # Python virtual environment & caches
 .venv/
+apps/api/.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+*.egg-info/
 
-# Frontend dependencies & build output
-frontend/node_modules/
-frontend/dist/
+# JS / Monorepo / Next.js
+node_modules/
+.turbo/
+apps/web/.next/
 
 # OS & secrets
 .DS_Store
-.env
-.env.local
+.env*
+!.env.example
+!.env.local.example
